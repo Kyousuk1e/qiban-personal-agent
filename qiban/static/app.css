@@ -191,3 +191,5 @@ header .bot-icon {width:25px;height:25px;font-size:10px}
 @media(max-width:640px) {.routine-form-grid {grid-template-columns:1fr;gap:0}.routine-info {padding:17px}.routine-card-heading {align-items:flex-start}.routine-card-heading h2 {font-size:13px}}
 
 .panel .routine-services label input {width:16px;height:16px;margin:0;padding:0;flex:0 0 16px;accent-color:#5c8070}.routines-page .empty {padding:22px 0;margin:0}.routine-services label {white-space:nowrap}
+
+.observation-days {display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:8px;margin-top:16px}.observation-days>div {background:#f3f5f1;border-radius:8px;padding:10px;font-size:11px}.observation-days span {display:block;margin-top:8px}

@@ -4,6 +4,8 @@
   <label>你特别关心什么？<textarea name="instructions" maxlength="2000" placeholder="例如：优先列出需要回复的客户邮件、付款截止日期和会议冲突。">{{ row.instructions if row else '' }}</textarea></label>
 {% endmacro %}
 <section class="content-page routines-page">
+{% if not state.workerOnline %}<div class="alert error">后台执行器当前不在线，任务会保留在队列中。请启动 Python 服务后刷新本页。</div>{% endif %}
+{% if state.config.mode != 'live' %}<div class="alert error">模型尚未配置，不能生成真实简报。<a href="/settings">配置模型 →</a></div>{% endif %}
 {% if page == 'routines' %}
   <a class="back-link" href="/bots/{{ current_bot.id }}">← {{ current_bot.name }}</a>
   <div class="page-title"><h1>自动简报</h1><p>让 {{ current_bot.name }} 在约定的时间，把邮件和日程整理好交给你。</p></div>
@@ -17,6 +19,7 @@
   <div class="routine-controls"><form action="/routines/{{ routine.id }}/run" method="post">{{ token() }}<button class="primary" {% if routine_missing %}disabled{% endif %}>立即试运行</button></form><form action="/routines/{{ routine.id }}/toggle" method="post">{{ token() }}<button class="secondary">{{ '暂停自动运行' if routine.enabled else '启用自动运行' }}</button></form><a class="secondary" href="/chat/{{ routine.conversation_id }}">打开简报对话 ↗</a></div>
   <p class="muted">{% if routine.enabled %}下次运行 {{ routine.next_due|localtime }}。{% endif %}暂停只停止后续定时运行，已排队或执行中的任务可在详情中取消。试运行会真实读取资料并消耗模型额度。</p>
   <details class="panel"><summary>修改时间、来源和关注事项</summary><form action="/routines/{{ routine.id }}/save" method="post">{{ token() }}{{ routine_fields(routine) }}<button class="primary">保存修改</button><p class="muted">执行期间不能修改。修改来源或授权账号后，会重新从最近 24 小时开始整理。</p></form></details>
+  <div class="panel"><strong>最近 7 天运行观察</strong><p class="muted">定时成功执行 {{ observation.successful_days }} 个自然日；另有 {{ observation.manual_runs }} 次手动试跑。无记录表示没有定时执行证据，不能据此宣称连续稳定运行。</p><div class="observation-days">{% for day in observation.days %}<div><small>{{ day.date }}</small><span>{{ '成功 ' ~ day.success if day.success else '无成功记录' }}</span>{% if day.failed %}<span>失败 {{ day.failed }}</span>{% endif %}{% if day.other %}<span>排队／运行／取消 {{ day.other }}</span>{% endif %}</div>{% endfor %}</div></div>
   <div class="section-label">最近 30 次执行 · <a href="/routines/{{ routine.id }}">刷新状态</a></div>
   {% for t in routine_runs %}<a class="task-row" href="/tasks/{{ t.id }}"><div class="task-icon">◷</div><div><strong>{{ t.created_at|localtime }}</strong><small>{{ t.error if t.error else ('结果未读' if t.status == 'succeeded' and not t.read else '查看结果与执行过程') }}</small></div><span class="badge {{ t.status }}">{{ labels[t.status] }}</span><span>›</span></a>{% else %}<div class="empty">还没有执行记录。先试运行一次，确认简报符合你的需要。</div>{% endfor %}
 {% endif %}

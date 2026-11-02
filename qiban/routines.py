@@ -51,6 +51,42 @@ class Routines:
             raise ValueError("自动简报不存在。")
         return row
 
+    def observation(self, rid, at=None):
+        """Count real scheduled execution days separately from manual trials."""
+        end = timestamp(at or now()).astimezone(BEIJING)
+        days = {
+            (end - timedelta(days=i)).strftime("%Y-%m-%d"): {
+                "success": 0,
+                "failed": 0,
+                "other": 0,
+            }
+            for i in reversed(range(7))
+        }
+        manual = 0
+        for run in self.store.all(
+            "SELECT t.status,t.created_at,r.occurrence FROM routine_runs r JOIN tasks t ON t.id=r.task_id WHERE r.routine_id=? AND t.created_at>=?",
+            (rid, (end - timedelta(days=8)).isoformat()),
+        ):
+            day = timestamp(run["created_at"]).astimezone(BEIJING).strftime("%Y-%m-%d")
+            if day not in days:
+                continue
+            if run["occurrence"].startswith("manual:"):
+                manual += 1
+                continue
+            key = (
+                "success"
+                if run["status"] == "succeeded"
+                else "failed"
+                if run["status"] == "failed"
+                else "other"
+            )
+            days[day][key] += 1
+        return {
+            "days": [{"date": day, **counts} for day, counts in days.items()],
+            "successful_days": sum(bool(d["success"]) for d in days.values()),
+            "manual_runs": manual,
+        }
+
     def missing(self, routine):
         connected = {
             r["service"]: r

@@ -218,6 +218,7 @@ def create_app(store=None, start_worker=True):
             "routine_sources": [],
             "selected_services": [],
             "routine_missing": [],
+            "observation": None,
             "unread_briefings": store.all(
                 "SELECT id,title,status FROM tasks WHERE kind='briefing' AND status IN ('succeeded','failed') AND read=0 ORDER BY updated_at DESC LIMIT 50"
             ),
@@ -493,6 +494,7 @@ def create_app(store=None, start_worker=True):
             routine_runs=history,
             selected_services=json.loads(row["services"]),
             routine_missing=routines.missing(row),
+            observation=routines.observation(rid),
         )
 
     @app.post("/routines/{rid}/save")

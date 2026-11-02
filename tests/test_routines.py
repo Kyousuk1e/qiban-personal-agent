@@ -116,6 +116,26 @@ class RoutineTests(unittest.TestCase):
 
         return asyncio.run(process_one(self.store, briefing_runner=runner))
 
+    def test_observation_excludes_manual_trials_and_counts_execution_days(self):
+        r = self.save(["gmail"])
+        manual = self.routines.enqueue(r["id"], at="2026-11-02T01:00:00.000Z")
+        self.store.execute("UPDATE tasks SET status='succeeded' WHERE id=?", (manual,))
+        self.store.execute(
+            "UPDATE routines SET next_due='2026-10-31T01:00:00.000Z' WHERE id=?",
+            (r["id"],),
+        )
+        scheduled = self.routines.enqueue(
+            r["id"], scheduled=True, at="2026-11-02T02:00:00.000Z"
+        )
+        self.store.execute(
+            "UPDATE tasks SET status='succeeded' WHERE id=?", (scheduled,)
+        )
+        stats = self.routines.observation(r["id"], at="2026-11-02T03:00:00.000Z")
+        self.assertEqual(stats["manual_runs"], 1)
+        self.assertEqual(stats["successful_days"], 1)
+        self.assertEqual(stats["days"][-1]["success"], 1)
+        self.assertEqual(stats["days"][-3]["success"], 0)
+
     def test_timezone_weekday_and_validation(self):
         self.assertEqual(
             next_due("2026-10-30T01:00:00.000Z", "09:00", True),
