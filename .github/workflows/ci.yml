@@ -12,3 +12,19 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest discover -s tests -p "test_*.py" -v
       - run: python -m compileall -q qiban tests
+  container:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - run: docker build -t qiban:test .
+      - name: Verify isolated startup and worker health
+        run: |
+          docker run -d --name qiban-smoke -p 127.0.0.1:4317:4317 qiban:test
+          for attempt in $(seq 1 30); do
+            if curl --fail --silent http://127.0.0.1:4317/health; then exit 0; fi
+            sleep 2
+          done
+          docker logs qiban-smoke
+          exit 1
+      - if: always()
+        run: docker rm -f qiban-smoke || true

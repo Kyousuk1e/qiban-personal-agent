@@ -246,6 +246,13 @@ class Store:
                 "INSERT INTO conversation_bots SELECT ?,bot_id FROM conversation_bots WHERE conversation_id=?",
                 (new_id, cid),
             )
+            if db.execute(
+                "SELECT name FROM sqlite_master WHERE name='conversation_projects'"
+            ).fetchone():
+                db.execute(
+                    "INSERT INTO conversation_projects SELECT ?,project FROM conversation_projects WHERE conversation_id=?",
+                    (new_id, cid),
+                )
             for row in db.execute(
                 "SELECT * FROM messages WHERE conversation_id=? ORDER BY rowid", (cid,)
             ).fetchall():
@@ -385,4 +392,29 @@ class Store:
                     (bid,),
                 )
                 db.execute("DELETE FROM routines WHERE bot_id=?", (bid,))
+            if db.execute(
+                "SELECT name FROM sqlite_master WHERE name='facts'"
+            ).fetchone():
+                db.execute(
+                    "DELETE FROM fact_versions WHERE fact_id IN (SELECT id FROM facts WHERE bot_id=?)",
+                    (bid,),
+                )
+                db.execute("DELETE FROM facts WHERE bot_id=?", (bid,))
+                for cid in cids:
+                    db.execute(
+                        "DELETE FROM conversation_projects WHERE conversation_id=?",
+                        (cid,),
+                    )
+            if db.execute(
+                "SELECT name FROM sqlite_master WHERE name='workflows'"
+            ).fetchone():
+                db.execute(
+                    "DELETE FROM workflow_runs WHERE workflow_id IN (SELECT id FROM workflows WHERE bot_id=?)",
+                    (bid,),
+                )
+                db.execute("DELETE FROM workflows WHERE bot_id=?", (bid,))
+            if db.execute(
+                "SELECT name FROM sqlite_master WHERE name='actions'"
+            ).fetchone():
+                db.execute("DELETE FROM actions WHERE bot_id=?", (bid,))
             db.execute("DELETE FROM bots WHERE id=?", (bid,))

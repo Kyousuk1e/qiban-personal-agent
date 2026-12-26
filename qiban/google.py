@@ -13,6 +13,22 @@ import httpx
 from cryptography.fernet import Fernet, InvalidToken
 
 SERVICES = {
+    "gmail_send": {
+        "name": "Gmail 发送（需逐次确认）",
+        "icon": "M",
+        "color": "gmail",
+        "category": "通信",
+        "description": "单独授权发送邮件；每封邮件必须在操作草案页面确认。",
+        "scope": "https://www.googleapis.com/auth/gmail.send",
+    },
+    "calendar_write": {
+        "name": "Calendar 创建（需逐次确认）",
+        "icon": "31",
+        "color": "calendar",
+        "category": "生产力",
+        "description": "单独授权创建主日历事件；每次须页面确认，不邀请他人。",
+        "scope": "https://www.googleapis.com/auth/calendar.events.owned",
+    },
     "gmail": {
         "name": "Gmail",
         "icon": "M",
@@ -37,6 +53,10 @@ SERVICES = {
         "description": "搜索文件名称、类型和原始链接；不读取文件正文。",
         "scope": "https://www.googleapis.com/auth/drive.metadata.readonly",
     },
+}
+SERVICES = {
+    key: SERVICES[key]
+    for key in ("gmail", "calendar", "drive", "gmail_send", "calendar_write")
 }
 EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email"
 TOOL_SERVICE = {

@@ -1,0 +1,7 @@
+*
+!pyproject.toml
+!README.md
+!qiban/
+!qiban/**
+**/__pycache__
+**/*.pyc

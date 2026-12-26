@@ -2,6 +2,7 @@
 
 import asyncio
 import json
+import os
 import secrets
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta, timezone
@@ -22,14 +23,18 @@ from fastapi.templating import Jinja2Templates
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import UploadFile
 
+from .actions import Actions
 from .agent import validate_url
 from .extract import MAX_UPLOAD
 from .files import Files
 from .google import SERVICES, Google
+from .knowledge import Knowledge
+from .research import public_url
 from .routines import Routines
 from .storage import Store, future, now, text, timestamp
 from .uploads import Uploads
 from .worker import acquire, serve
+from .workflows import Workflows
 
 PROJECT = Path(__file__).resolve().parent.parent
 load_dotenv(PROJECT / ".env", encoding="utf-8-sig")
@@ -42,6 +47,7 @@ def create_app(store=None, start_worker=True):
     store.create_bot(first=True)
     google = Google(store)
     routines = Routines(store)
+    knowledge, actions, workflows = Knowledge(store), Actions(store), Workflows(store)
     csrf = secrets.token_urlsafe(32)
     templates = Jinja2Templates(directory=Path(__file__).parent / "templates")
     templates.env.filters["localtime"] = lambda value: (
@@ -96,6 +102,7 @@ def create_app(store=None, start_worker=True):
             "files": files.list(),
             "uploads": uploads.all(),
             "workerOnline": online,
+            "searchReady": bool(os.getenv("BRAVE_SEARCH_API_KEY")),
             "config": {
                 "baseUrl": cfg["baseUrl"],
                 "model": cfg["model"],
@@ -219,6 +226,16 @@ def create_app(store=None, start_worker=True):
             "selected_services": [],
             "routine_missing": [],
             "observation": None,
+            "facts": [],
+            "fact_history": [],
+            "workflow_list": [],
+            "action_list": [],
+            "action": None,
+            "action_payload": {},
+            "project": "",
+            "pending_actions": store.all(
+                "SELECT id,kind FROM actions WHERE status='pending' ORDER BY created_at DESC LIMIT 50"
+            ),
             "unread_briefings": store.all(
                 "SELECT id,title,status FROM tasks WHERE kind='briefing' AND status IN ('succeeded','failed') AND read=0 ORDER BY updated_at DESC LIMIT 50"
             ),
@@ -266,6 +283,10 @@ def create_app(store=None, start_worker=True):
         store.set_setting("model", model)
 
     def cancel(task_id):
+        store.execute(
+            "UPDATE actions SET status='rejected',result='排队期间取消，未执行' WHERE task_id=? AND status='queued'",
+            (task_id,),
+        )
         store.execute(
             "UPDATE tasks SET status='cancelled',updated_at=? WHERE id=? AND status IN ('queued','running')",
             (now(), task_id),
@@ -451,6 +472,140 @@ def create_app(store=None, start_worker=True):
         bot = store.create_bot()
         return RedirectResponse("/bots/" + bot["id"], status_code=303)
 
+    @app.get("/bots/{bid}/knowledge")
+    def knowledge_page(bid: str, request: Request):
+        bot = store.one("SELECT * FROM bots WHERE id=?", (bid,))
+        if not bot:
+            raise ValueError("队友不存在。")
+        facts = store.all(
+            "SELECT * FROM facts WHERE bot_id=? ORDER BY project,key", (bid,)
+        )
+        versions = store.all(
+            "SELECT v.*,f.key,f.project FROM fact_versions v JOIN facts f ON f.id=v.fact_id WHERE f.bot_id=? ORDER BY v.updated_at DESC LIMIT 100",
+            (bid,),
+        )
+        return render(
+            request, "knowledge", current_bot=bot, facts=facts, fact_history=versions
+        )
+
+    @app.post("/bots/{bid}/knowledge")
+    async def save_fact(bid: str, request: Request):
+        f = await request.form()
+        try:
+            expected = int(f.get("version", "0"))
+        except ValueError:
+            raise ValueError("版本号无效。") from None
+        knowledge.save(
+            bid, str(f.get("project", "")), f.get("key"), f.get("content"), expected
+        )
+        return RedirectResponse("/bots/" + bid + "/knowledge", status_code=303)
+
+    @app.post("/facts/{fid}/delete")
+    def delete_fact(fid: str):
+        row = store.one("SELECT * FROM facts WHERE id=?", (fid,))
+        if not row:
+            raise ValueError("事实不存在。")
+        with store.connect(transaction=True) as db:
+            db.execute("DELETE FROM fact_versions WHERE fact_id=?", (fid,))
+            db.execute("DELETE FROM facts WHERE id=?", (fid,))
+        return RedirectResponse(
+            "/bots/" + row["bot_id"] + "/knowledge", status_code=303
+        )
+
+    @app.post("/chat/{cid}/project")
+    async def set_project(cid: str, request: Request):
+        knowledge.set_project(cid, str((await request.form()).get("project", "")))
+        return RedirectResponse("/chat/" + cid, status_code=303)
+
+    @app.get("/bots/{bid}/workflows")
+    def workflows_page(bid: str, request: Request):
+        bot = store.one("SELECT * FROM bots WHERE id=?", (bid,))
+        if not bot:
+            raise ValueError("队友不存在。")
+        rows = store.all(
+            "SELECT * FROM workflows WHERE bot_id=? ORDER BY created_at DESC", (bid,)
+        )
+        for row in rows:
+            row["runs"] = store.all(
+                "SELECT t.* FROM tasks t JOIN workflow_runs w ON w.task_id=t.id WHERE w.workflow_id=? ORDER BY t.rowid DESC LIMIT 10",
+                (row["id"],),
+            )
+        return render(request, "workflows", current_bot=bot, workflow_list=rows)
+
+    @app.post("/bots/{bid}/workflows")
+    async def save_workflow(bid: str, request: Request):
+        f = await request.form()
+        workflows.save(
+            bid,
+            f.get("title"),
+            f.get("prompt"),
+            str(f.get("project", "")),
+            str(f.get("clock", "")),
+        )
+        return RedirectResponse("/bots/" + bid + "/workflows", status_code=303)
+
+    @app.post("/workflows/{wid}/run")
+    def run_workflow(wid: str):
+        return RedirectResponse("/tasks/" + workflows.enqueue(wid), status_code=303)
+
+    @app.post("/workflows/{wid}/toggle")
+    def toggle_workflow(wid: str):
+        row = workflows.get(wid)
+        workflows.toggle(wid)
+        return RedirectResponse(
+            "/bots/" + row["bot_id"] + "/workflows", status_code=303
+        )
+
+    @app.get("/actions")
+    def actions_page(request: Request):
+        return render(
+            request,
+            "actions",
+            action_list=store.all(
+                "SELECT * FROM actions ORDER BY created_at DESC LIMIT 100"
+            ),
+        )
+
+    @app.get("/actions/{aid}")
+    def action_page(aid: str, request: Request):
+        row = actions.get(aid)
+        return render(
+            request,
+            "action",
+            action=row,
+            action_payload=json.loads(row["payload"]),
+            current_bot=store.one("SELECT * FROM bots WHERE id=?", (row["bot_id"],)),
+        )
+
+    @app.post("/actions/{aid}/approve")
+    def approve_action(aid: str):
+        return RedirectResponse("/tasks/" + actions.approve(aid), status_code=303)
+
+    @app.post("/actions/{aid}/reject")
+    def reject_action(aid: str):
+        store.execute(
+            "UPDATE actions SET status='rejected',result='用户拒绝' WHERE id=? AND status='pending'",
+            (aid,),
+        )
+        return RedirectResponse("/actions/" + aid, status_code=303)
+
+    @app.get("/health")
+    def health():
+        beat = store.setting("workerHeartbeat")
+        try:
+            online = (
+                bool(beat)
+                and 0
+                <= (datetime.now(timezone.utc) - timestamp(beat)).total_seconds()
+                < 15
+            )
+        except ValueError:
+            online = False
+        return JSONResponse(
+            {"ok": online, "worker": "online" if online else "offline"},
+            status_code=200 if online else 503,
+        )
+
     @app.get("/bots/{bid}/routines")
     def routines_page(bid: str, request: Request):
         bot = store.one("SELECT * FROM bots WHERE id=?", (bid,))
@@ -566,6 +721,7 @@ def create_app(store=None, start_worker=True):
             raise ValueError("对话不存在。")
         return render(
             request,
+            project=knowledge.project(cid),
             active=cid,
             conversation=conversation,
             last_task=store.one(
@@ -634,11 +790,28 @@ def create_app(store=None, start_worker=True):
         if not task:
             raise ValueError("任务不存在。")
         run = store.one("SELECT * FROM routine_runs WHERE task_id=?", (tid,))
+        events = api_events(tid)
+        for event in events:
+            if event["label"] == "待确认队友事实":
+                event["fact"] = json.loads(event["detail"])
+                f = event["fact"]
+                event["previous"] = store.one(
+                    "SELECT content FROM facts WHERE bot_id=? AND project=? AND key=?",
+                    (f["bot_id"], f["project"], f["key"]),
+                )
+            if event["label"] == "网页来源":
+                event["refs"] = []
+                for ref in json.loads(event["detail"]):
+                    try:
+                        public_url(ref["url"])
+                        event["refs"].append(ref)
+                    except (ValueError, KeyError):
+                        continue
         return render(
             request,
             "task",
             task=task,
-            events=api_events(tid),
+            events=events,
             routine=store.one("SELECT * FROM routines WHERE id=?", (run["routine_id"],))
             if run
             else None,

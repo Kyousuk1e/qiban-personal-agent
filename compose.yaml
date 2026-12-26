@@ -1,0 +1,18 @@
+services:
+  qiban:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:4317:4317"
+    env_file: .env
+    environment:
+      QIBAN_BIND_HOST: 0.0.0.0
+    volumes:
+      - qiban-data:/app/data
+      - qiban-workspace:/app/workspace
+    security_opt:
+      - no-new-privileges:true
+    cap_drop: [ALL]
+volumes:
+  qiban-data:
+  qiban-workspace:

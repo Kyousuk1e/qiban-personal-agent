@@ -5,12 +5,16 @@ import uuid
 from contextlib import suppress
 from datetime import datetime, timezone
 
+from .actions import Actions, execute_action
 from .agent import run_agent
+from .knowledge import Knowledge
 from .routines import Routines, complete, run_briefing
 from .storage import now, timestamp
+from .workflows import Workflows
 
 
 def acquire(store):
+    Actions(store)
     with store.connect(transaction=True) as db:
         previous = db.execute(
             "SELECT value FROM settings WHERE key='workerHeartbeat'"
@@ -22,6 +26,12 @@ def acquire(store):
             < 15
         ):
             raise RuntimeError("已有 Worker 在线，请停止旧服务或等待 15 秒后重启。")
+        db.execute(
+            "UPDATE actions SET status='unknown',result='执行器中断，结果未知，请在Google核查，不会自动重试。' WHERE status='executing'"
+        )
+        db.execute(
+            "UPDATE actions SET status='failed',result='执行器中断，未开始提交' WHERE status='queued' AND task_id IN (SELECT id FROM tasks WHERE status='running')"
+        )
         for row in db.execute("SELECT id FROM tasks WHERE status='running'").fetchall():
             db.execute(
                 "UPDATE tasks SET status='failed',error=?,updated_at=? WHERE id=?",
@@ -67,6 +77,8 @@ async def process_one(
             return f"提醒：{task['prompt']}" + (
                 "\n（服务恢复后补发的提醒）" if late else ""
             )
+        if task["kind"] == "action":
+            return await execute_action(store, task)
         if task["kind"] == "briefing":
             return await briefing_runner(store, task)
         return await runner(store, task)
@@ -116,6 +128,11 @@ async def process_one(
             ("failed" if error else "succeeded", result, error, now(), task["id"]),
         ).rowcount
         if changed:
+            if error and task["kind"] == "action":
+                db.execute(
+                    "UPDATE actions SET status='failed',result=? WHERE task_id=? AND status='queued'",
+                    (error, task["id"]),
+                )
             complete(db, task["id"], not error)
             db.execute(
                 "INSERT INTO events(task_id,label,detail,created_at) VALUES (?,?,?,?)",
@@ -141,10 +158,13 @@ async def serve(store):
             store.set_setting("workerHeartbeat", now())
             await asyncio.sleep(3)
 
+    Knowledge(store)
+    workflows = Workflows(store)
     beat = asyncio.create_task(heartbeat())
     try:
         while True:
             Routines(store).tick()
+            workflows.tick()
             await process_one(store)
             await asyncio.sleep(0.5)
     finally:

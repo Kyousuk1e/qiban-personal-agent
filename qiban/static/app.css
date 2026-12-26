@@ -193,3 +193,5 @@ header .bot-icon {width:25px;height:25px;font-size:10px}
 .panel .routine-services label input {width:16px;height:16px;margin:0;padding:0;flex:0 0 16px;accent-color:#5c8070}.routines-page .empty {padding:22px 0;margin:0}.routine-services label {white-space:nowrap}
 
 .observation-days {display:grid;grid-template-columns:repeat(auto-fit,minmax(85px,1fr));gap:8px;margin-top:16px}.observation-days>div {background:#f3f5f1;border-radius:8px;padding:10px;font-size:11px}.observation-days span {display:block;margin-top:8px}
+
+.project-picker {font-size:11px;color:#777;margin:16px 0}.project-picker form {display:flex;gap:8px;margin:10px 0}.project-picker input {flex:1;min-width:0}.project-picker small {font-size:10px}.header-actions {flex-wrap:wrap}.panel pre {white-space:pre-wrap;overflow-wrap:anywhere}
