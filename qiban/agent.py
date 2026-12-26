@@ -370,6 +370,8 @@ async def run_agent(store, task, transport=None):
                 name = call["function"]["name"]
                 try:
                     arguments = json.loads(call["function"]["arguments"])
+                    if not isinstance(arguments, dict):
+                        raise ValueError("工具参数必须是对象。")
                     if name == "search_web":
                         output = await search_web(arguments.get("query"))
                     elif name == "read_webpage":
